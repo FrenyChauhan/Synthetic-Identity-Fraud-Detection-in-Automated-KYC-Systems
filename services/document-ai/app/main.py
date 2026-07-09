@@ -1,8 +1,20 @@
 import os
 import sys
 
-# Ensure parent directory is in system path for clean imports
+# Limit threads to prevent CPU oversubscription and context-switch thrashing on 12-core CPU
+os.environ["OMP_NUM_THREADS"] = "4"
+os.environ["MKL_NUM_THREADS"] = "4"
+os.environ["OPENBLAS_NUM_THREADS"] = "4"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "4"
+os.environ["NUMEXPR_NUM_THREADS"] = "4"
+
+# Set parent directory in system path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import torch
+torch.set_num_threads(4)
+import cv2
+cv2.setNumThreads(4)
 
 import uvicorn
 from fastapi import FastAPI

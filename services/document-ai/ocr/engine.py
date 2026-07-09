@@ -1,5 +1,6 @@
 import cv2
 import numpy as np
+import torch
 
 PADDLE_AVAILABLE = False
 try:
@@ -35,22 +36,39 @@ class OCREngine:
         if self._initialized:
             return
             
+        use_gpu = torch.cuda.is_available()
+        
         if PADDLE_AVAILABLE:
             try:
-                print("[OCR] Initializing PaddleOCR Mobile...")
-                self.paddle_ocr = PaddleOCR(lang='en', use_textline_orientation=True)
+                print(f"[OCR] Initializing PaddleOCR Mobile (use_gpu={use_gpu})...")
+                self.paddle_ocr = PaddleOCR(lang='en', use_textline_orientation=True, use_gpu=use_gpu)
             except Exception as e:
                 print(f"[OCR] Failed to initialize PaddleOCR: {str(e)}. Using EasyOCR.")
                 self.paddle_ocr = None
                 
         if self.paddle_ocr is None:
             try:
-                print("[OCR] Initializing EasyOCR Reader (English)...")
-                self.easy_ocr = easyocr.Reader(['en'], gpu=False)
+                print(f"[OCR] Initializing EasyOCR Reader (English, use_gpu={use_gpu})...")
+                self.easy_ocr = easyocr.Reader(['en'], gpu=use_gpu)
             except Exception as e:
                 print(f"[OCR] Failed to initialize EasyOCR Reader: {str(e)}")
                 
         self._initialized = True
+
+    def _resize_image_for_ocr(self, img: np.ndarray, max_dim: int = 1000) -> np.ndarray:
+        """
+        Resizes the image to a maximum dimension to optimize CPU OCR speeds.
+        """
+        if img is None or img.size == 0:
+            return img
+        h, w = img.shape[:2]
+        if max(h, w) > max_dim:
+            scale = max_dim / max(h, w)
+            new_w = int(w * scale)
+            new_h = int(h * scale)
+            img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            print(f"[OCR] Resized image from {w}x{h} to {new_w}x{new_h} to optimize CPU inference.")
+        return img
 
     def ocr_roi(self, roi_image: np.ndarray) -> tuple:
         """
@@ -63,6 +81,9 @@ class OCREngine:
         
         if roi_image is None or roi_image.size == 0:
             return "", 0.0
+
+        # Crop ROI images are usually small, but downscaling helps if they are unexpectedly large
+        roi_image = self._resize_image_for_ocr(roi_image, max_dim=400)
 
         # Run PaddleOCR if loaded
         if self.paddle_ocr is not None:
@@ -81,7 +102,6 @@ class OCREngine:
         # Run EasyOCR
         if self.easy_ocr is not None:
             try:
-                # detail=0 returns just strings, detail=1 returns (bbox, text, conf)
                 results = self.easy_ocr.readtext(roi_image)
                 if results:
                     texts = [res[1] for res in results]
@@ -105,6 +125,9 @@ class OCREngine:
         if image is None or image.size == 0:
             return lines
 
+        # Downscale the full image to speed up CPU inference dramatically
+        image = self._resize_image_for_ocr(image, max_dim=1000)
+
         if self.paddle_ocr is not None:
             try:
                 result = self.paddle_ocr.ocr(image)
@@ -125,3 +148,4 @@ class OCREngine:
                 print(f"[OCR] Full image EasyOCR error: {str(e)}")
 
         return lines
+

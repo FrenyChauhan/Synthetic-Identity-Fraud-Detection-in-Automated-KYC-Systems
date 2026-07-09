@@ -10,14 +10,17 @@ import easyocr
 
 app = FastAPI()
 
+import torch
+
 # Lazy loaded EasyOCR reader
 reader = None
 
 def get_ocr_reader():
     global reader
     if reader is None:
-        print("[OCR] Initializing EasyOCR Reader (English)...")
-        reader = easyocr.Reader(['en'], gpu=False)
+        use_gpu = torch.cuda.is_available()
+        print(f"[OCR] Initializing EasyOCR Reader (English, use_gpu={use_gpu})...")
+        reader = easyocr.Reader(['en'], gpu=use_gpu)
     return reader
 
 def extract_text_from_bytes(contents, filename):
@@ -38,6 +41,16 @@ def extract_text_from_bytes(contents, filename):
         return []
 
     try:
+        # Resize image to a maximum dimension of 1000px to speed up CPU OCR processing
+        max_dimension = 1000
+        h, w = img.shape[:2]
+        if max(h, w) > max_dimension:
+            scale = max_dimension / max(h, w)
+            new_w = int(w * scale)
+            new_h = int(h * scale)
+            img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            print(f"[OCR] Resized image from {w}x{h} to {new_w}x{new_h} to optimize CPU inference.")
+
         ocr = get_ocr_reader()
         lines = ocr.readtext(img, detail=0)
         print(f"[OCR] EasyOCR Extracted Lines: {lines}")

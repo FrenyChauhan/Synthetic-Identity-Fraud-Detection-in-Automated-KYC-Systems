@@ -34,7 +34,7 @@ $Services = @(
     @{
         Name = "3. Document AI Microservice (Port 8000)"
         Path = Join-Path $RootPath "services\document-ai"
-        Command = ".venv\Scripts\python.exe app/main.py"
+        Command = ".venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --workers 2"
         Color = "Cyan"
     },
     @{

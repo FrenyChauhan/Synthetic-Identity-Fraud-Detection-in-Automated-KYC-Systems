@@ -50,6 +50,21 @@ const updatePersonalInfo = async (req, res) => {
 };
 
 
+// Cosine similarity helper for face embedding comparison
+const cosineSimilarity = (vecA, vecB) => {
+    if (!vecA || !vecB || vecA.length !== vecB.length) return 0;
+    let dotProduct = 0;
+    let normA = 0;
+    let normB = 0;
+    for (let i = 0; i < vecA.length; i++) {
+        dotProduct += vecA[i] * vecB[i];
+        normA += vecA[i] * vecA[i];
+        normB += vecB[i] * vecB[i];
+    }
+    if (normA === 0 || normB === 0) return 0;
+    return dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
+};
+
 // @desc    Upload KYC Documents (Step 2)
 // @route   POST /api/kyc/upload
 // @access  Private
@@ -65,34 +80,33 @@ const uploadDocuments = async (req, res) => {
   try {
     const user = await User.findById(req.user._id);
     if (!user) {
-        res.write(JSON.stringify({ type: 'error', message: 'User not found' }) + '\n');
-        return res.end();
+        return res.status(404).json({ message: 'User not found' });
     }
 
-    const files = req.files;
-    if (!files.aadhaar || !files.aadhaar[0] || !files.pan || !files.pan[0]) {
-         res.write(JSON.stringify({ type: 'error', message: 'Both Aadhaar and PAN documents are required' }) + '\n');
-         return res.end();
+    if (!req.files || !req.files.aadhaar || !req.files.pan) {
+        return res.status(400).json({ message: 'Both Aadhaar and PAN files are required' });
     }
 
-    aadhaarLocalPath = files.aadhaar[0].path;
-    panLocalPath = files.pan[0].path;
+    aadhaarLocalPath = req.files.aadhaar[0].path;
+    panLocalPath = req.files.pan[0].path;
     
-    console.log(`[KYC] Starting processing for user: ${user.email}`);
-    console.log(`[KYC] Aadhaar Path: ${aadhaarLocalPath}`);
-    console.log(`[KYC] PAN Path: ${panLocalPath}`);
+    console.log(`[KYC] Processing documents for user: ${user.name}`);
+    console.log(` - Aadhaar Temp: ${aadhaarLocalPath}`);
+    console.log(` - PAN Temp:     ${panLocalPath}`);
     
     // Notify start
     res.write(JSON.stringify({ type: 'start', message: 'Processing started' }) + '\n');
 
-    // 1. Upload to Cloudinary (Parallel)
+    // 1. Upload to Cloudinary (in background/async)
     const uploadPromise = Promise.all([
-      cloudinary.uploader.upload(aadhaarLocalPath),
-      cloudinary.uploader.upload(panLocalPath)
-    ]).then(([aadhaarUpload, panUpload]) => {
-        console.log(`[KYC] Uploads complete. Aadhaar: ${aadhaarUpload.secure_url}, PAN: ${panUpload.secure_url}`);
+        cloudinary.uploader.upload(aadhaarLocalPath, { folder: 'deepkyc/aadhaar' }),
+        cloudinary.uploader.upload(panLocalPath, { folder: 'deepkyc/pan' })
+    ]).then(async ([aadhaarUpload, panUpload]) => {
+        // Save URLs
         user.aadhaarUrl = aadhaarUpload.secure_url;
         user.panUrl = panUpload.secure_url;
+        await user.save();
+        console.log("[KYC] Cloudinary Uploads Complete & User Updated");
         res.write(JSON.stringify({ 
             type: 'upload_complete', 
             aadhaarUrl: user.aadhaarUrl,
@@ -130,22 +144,35 @@ const uploadDocuments = async (req, res) => {
         return data;
     });
 
-    // 4. Face Extraction & Matching
-    // We need extracted faces to match
-    const aadhaarFacePromise = extractFace(aadhaarLocalPath);
-    const panFacePromise = extractFace(panLocalPath);
-    
-    const faceMatchPromise = Promise.all([aadhaarFacePromise, panFacePromise])
-        .then(async ([aadhaarFace, panFace]) => {
-             console.log(`[KYC] Face extraction complete. AadhaarFace: ${!!aadhaarFace}, PANFace: ${!!panFace}`);
-             // We can signal extraction complete if we want, but user cares about match
-             if (aadhaarFace && panFace) {
-                 const matchResult = await verifyFace(aadhaarFace, panFace);
-                 console.log(`[KYC] Face Match Result:`, JSON.stringify(matchResult));
-                 res.write(JSON.stringify({ type: 'face_match', data: matchResult }) + '\n');
-                 return { matchResult, aadhaarFace, panFace }; // Return faces for later if needed?
+    // 4. Face Matching (Cosine Similarity of ArcFace Embeddings generated during OCR)
+    const faceMatchPromise = Promise.all([aadhaarOcrPromise, panOcrPromise])
+        .then(async ([aadhaarResult, panResult]) => {
+             const embA = aadhaarResult?.data?.face?.embedding;
+             const embB = panResult?.data?.face?.embedding;
+             
+             console.log(`[KYC] Face Match check using ArcFace embeddings. EmbA: ${!!embA}, EmbB: ${!!embB}`);
+             
+             if (embA && embB && embA.length > 0 && embA.length === embB.length) {
+                  const similarity = cosineSimilarity(embA, embB);
+                  const distance = 1 - similarity;
+                  const threshold = 0.68; // ArcFace cosine distance threshold
+                  const verified = distance <= threshold;
+                  
+                  const matchResult = {
+                      verified,
+                      similarity,
+                      distance,
+                      threshold,
+                      model: "ArcFace"
+                  };
+                  
+                  console.log(`[KYC] Face Match Result (ArcFace Cosine):`, JSON.stringify(matchResult));
+                  res.write(JSON.stringify({ type: 'face_match', data: matchResult }) + '\n');
+                  return { matchResult };
              }
-             return { matchResult: { verified: false, distance: 1.0 }, aadhaarFace, panFace };
+             
+             console.log("[KYC] Face matching failed: Face embeddings not found in document reports.");
+             return { matchResult: { verified: false, distance: 1.0, threshold: 0.68, model: "ArcFace" } };
         });
 
     // Wait for all critical parts to finish to save DB

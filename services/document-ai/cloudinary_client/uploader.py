@@ -40,6 +40,16 @@ class CloudinaryUploader:
         if image is None or image.size == 0:
             return "", ""
 
+        # Resize image to max 250px to make Cloudinary upload fast and save bandwidth
+        max_dim = 250
+        h, w = image.shape[:2]
+        if max(h, w) > max_dim:
+            scale = max_dim / max(h, w)
+            new_w = int(w * scale)
+            new_h = int(h * scale)
+            image = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            print(f"[Cloudinary] Resized upload image from {w}x{h} to {new_w}x{new_h} to speed up upload.")
+
         if self.is_configured and CLOUDINARY_AVAILABLE:
             temp_path = None
             try:

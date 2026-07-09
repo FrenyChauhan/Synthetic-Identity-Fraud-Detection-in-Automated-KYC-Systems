@@ -15,6 +15,9 @@ COPY requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Pre-download and cache EasyOCR models so they are baked into the Docker image
+RUN python -c "import easyocr; reader = easyocr.Reader(['en'])"
+
 COPY . .
 
 EXPOSE 8000
