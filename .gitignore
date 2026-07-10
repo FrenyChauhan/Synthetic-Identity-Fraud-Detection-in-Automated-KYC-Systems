@@ -155,3 +155,7 @@ Desktop.ini
 
 # Project Test Samples & Outputs
 services/document-ai/test/
+
+# Datasets
+dataset/
+services/document-ai/dataset/

@@ -36,9 +36,17 @@ class ModelsInfo(BaseModel):
 class ProcessingTimeInfo(BaseModel):
     total_ms: int
 
+class AuthenticityInfo(BaseModel):
+    prediction: str
+    confidence: float
+    model: str
+    version: str
+    inference_time_ms: int
+
 class DocumentIntelligenceReport(BaseModel):
     document_type: DocumentTypeInfo
     image_quality: ImageQualityInfo
+    authenticity: AuthenticityInfo
     fields: Dict[str, FieldDetails]
     face: FaceDetails
     models: ModelsInfo

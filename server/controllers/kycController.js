@@ -137,11 +137,18 @@ const uploadDocuments = async (req, res) => {
         return data;
     });
 
-    // 3. Fraud Detection
-    const fraudPromise = detectFraud(aadhaarLocalPath).then(data => {
-        console.log(`[KYC] Fraud Detection Result:`, JSON.stringify(data));
-        res.write(JSON.stringify({ type: 'fraud_check', data }) + '\n');
-        return data;
+    // 3. Fraud Detection (Using internal Authenticity Engine from Document AI)
+    const fraudPromise = aadhaarOcrPromise.then(aadhaarData => {
+        const auth = aadhaarData.authenticity || { prediction: 'UNKNOWN', confidence: 0 };
+        const fraudData = {
+            verdict: auth.prediction === 'REAL' ? 'Real' : 'Fake',
+            confidence: (auth.confidence * 100).toFixed(2),
+            raw_score: auth.confidence,
+            filename: 'aadhaar'
+        };
+        console.log(`[KYC] Fraud Detection Result:`, JSON.stringify(fraudData));
+        res.write(JSON.stringify({ type: 'fraud_check', data: fraudData }) + '\n');
+        return fraudData;
     });
 
     // 4. Face Matching (Cosine Similarity of ArcFace Embeddings generated during OCR)

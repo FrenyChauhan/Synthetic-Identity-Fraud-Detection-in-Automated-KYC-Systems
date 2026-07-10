@@ -15,3 +15,11 @@ ultralytics
 tf-keras
 paddlepaddle
 paddleocr
+torch
+torchvision
+onnx
+onnxruntime
+albumentations
+scikit-learn
+matplotlib
+tqdm

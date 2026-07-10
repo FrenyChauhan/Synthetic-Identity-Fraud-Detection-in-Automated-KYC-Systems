@@ -3,11 +3,13 @@ import io
 import re
 import cv2
 import numpy as np
-from fastapi import APIRouter, UploadFile, File, Response, HTTPException
+import asyncio
+from typing import List, Optional
+from fastapi import APIRouter, UploadFile, File, Query, Response, HTTPException
 from fastapi.responses import JSONResponse
 
 from app.config.settings import settings
-from app.schemas.document import DocumentIntelligenceReport, DocumentTypeInfo, ImageQualityInfo, FieldDetails, FaceDetails, ModelsInfo, ProcessingTimeInfo
+from app.schemas.document import DocumentIntelligenceReport, DocumentTypeInfo, ImageQualityInfo, FieldDetails, FaceDetails, ModelsInfo, ProcessingTimeInfo, AuthenticityInfo
 from preprocessing.quality import assess_image_quality
 from preprocessing.transformer import pdf_to_image, get_document_corners, four_point_transform, enhance_image
 from detector.layout import LayoutDetector
@@ -15,6 +17,7 @@ from ocr.engine import OCREngine
 from validation.validator import FieldValidator
 from face.pipeline import FacePipeline
 from cloudinary_client.uploader import CloudinaryUploader
+from authenticity.inference import AuthenticityInferencer
 
 router = APIRouter()
 
@@ -27,28 +30,49 @@ cloudinary_uploader = CloudinaryUploader(
     api_key=settings.cloudinary_api_key,
     api_secret=settings.cloudinary_api_secret
 )
+authenticity_engine = AuthenticityInferencer()
 
 def classify_document_type(full_text_lines: list, yolo_type: str) -> str:
     """
     Intelligently identifies if the document is Aadhaar or PAN.
-    Checks full text content first, and falls back to YOLO's detection.
+    Checks full text content first (English + Hindi keywords), and falls back to YOLO's detection.
     """
     text_blob = " ".join(full_text_lines).upper()
+    # Keep original text for Hindi/Unicode keyword matching (upper() doesn't affect Devanagari)
+    text_blob_raw = " ".join(full_text_lines)
     
-    # 1. Primary classification via text contents
+    # 1. Primary classification via text contents (English)
     if "INCOME TAX" in text_blob or "PERMANENT ACCOUNT" in text_blob or "CARD" in text_blob and "FATHER" in text_blob:
         return "pan"
     if "GOVERNMENT OF INDIA" in text_blob or "UNIQUE IDENTIFICATION" in text_blob or "AADHAAR" in text_blob or "MALE" in text_blob or "FEMALE" in text_blob:
-        # Check if there is an Aadhaar number or pattern
-        if re.search(r'\d{4}\s\d{4}\s\d{4}', text_blob) or re.search(r'\b\d{12}\b', text_blob):
+        # Check if there is an Aadhaar number or pattern (standard or masked)
+        if re.search(r'[0-9Xx]{4}\s[0-9Xx]{4}\s[0-9Xx]{4}', text_blob) or re.search(r'\b[0-9Xx]{12}\b', text_blob):
             return "aadhaar"
+        # Strong fallback if layout matches but digits are masked/garbled
+        if "GOVERNMENT OF INDIA" in text_blob or "UNIQUE IDENTIFICATION" in text_blob or "AADHAAR" in text_blob:
+            return "aadhaar"
+
+    # 1b. Hindi/Devanagari keyword classification
+    # Aadhaar Hindi keywords: भारत सरकार (Government of India), आधार (Aadhaar),
+    #   विशिष्ट पहचान (Unique Identification), पुरुष/महिला (Male/Female)
+    hindi_aadhaar_keywords = ["भारत सरकार", "आधार", "विशिष्ट पहचान", "पुरुष", "महिला", "जन्म तिथि"]
+    if any(kw in text_blob_raw for kw in hindi_aadhaar_keywords):
+        if re.search(r'[0-9Xx]{4}\s[0-9Xx]{4}\s[0-9Xx]{4}', text_blob) or re.search(r'[0-9Xx]{12}', text_blob):
+            return "aadhaar"
+        if "आधार" in text_blob_raw or "भारत सरकार" in text_blob_raw:
+            return "aadhaar"
+
+    # PAN Hindi keywords: आयकर विभाग (Income Tax Department), स्थायी खाता संख्या (Permanent Account Number)
+    hindi_pan_keywords = ["आयकर विभाग", "स्थायी खाता", "आयकर", "पिता"]
+    if any(kw in text_blob_raw for kw in hindi_pan_keywords):
+        return "pan"
             
     # Check for direct regex matches
     # PAN Card number pattern
     if re.search(r'[A-Z]{5}[0-9]{4}[A-Z]', text_blob):
         return "pan"
-    # Aadhaar number patterns
-    if re.search(r'\d{4}\s\d{4}\s\d{4}', text_blob):
+    # Aadhaar number patterns (including masked)
+    if re.search(r'[0-9Xx]{4}\s[0-9Xx]{4}\s[0-9Xx]{4}', text_blob):
         return "aadhaar"
         
     # 2. Fallback to YOLO detection type
@@ -66,21 +90,27 @@ def classify_document_type(full_text_lines: list, yolo_type: str) -> str:
 def is_valid_name(line: str) -> bool:
     """
     Checks if a line of text is a valid person name candidate.
-    Must contain only letters and spaces, have at least 2 words,
-    and start with a capitalized letter.
+    Supports Latin, Devanagari, and other Unicode scripts for multilingual documents.
+    Must contain only letters and spaces, and have at least 2 characters.
     """
     line_clean = line.strip()
     if not line_clean:
         return False
-    # No digits or special symbols
-    if re.search(r'[^a-zA-Z\s]', line_clean):
+    # No digits or special symbols — allow Unicode letters (\w minus digits) and spaces
+    if re.search(r'[\d@#$%^&*()_+=\[\]{};:\'",.<>?/\\|`~!]', line_clean):
         return False
-    words = line_clean.split()
-    if len(words) < 2:
+    # Must be at least 2 characters
+    if len(line_clean) < 2:
         return False
-    # Must start with a capital letter
-    if not words[0][0].isupper():
-        return False
+    # For Latin script: require at least 2 words starting with uppercase
+    # For non-Latin scripts (Devanagari, Tamil, etc.): just check it's all letters/spaces
+    has_latin = bool(re.search(r'[a-zA-Z]', line_clean))
+    if has_latin:
+        words = line_clean.split()
+        if len(words) < 2:
+            return False
+        if not words[0][0].isupper():
+            return False
     return True
 
 def parse_fields_from_full_text(lines: list, doc_type: str) -> dict:
@@ -93,20 +123,20 @@ def parse_fields_from_full_text(lines: list, doc_type: str) -> dict:
     text_blob = " ".join(lines)
     
     if doc_type == "aadhaar":
-        # 1. Aadhaar Number (UID)
-        uid_match = re.search(r'\b\d{4}\s\d{4}\s\d{4}\b', text_blob)
+        # 1. Aadhaar Number (UID) - Support standard and masked (XXXX XXXX XXXX)
+        uid_match = re.search(r'\b[0-9Xx]{4}\s[0-9Xx]{4}\s[0-9Xx]{4}\b', text_blob)
         if uid_match:
             extracted["aadhaar_number"] = uid_match.group(0)
         else:
-            uid_backup = re.search(r'\d{12}', text_blob.replace(" ", ""))
+            uid_backup = re.search(r'[0-9Xx]{12}', text_blob.replace(" ", ""))
             if uid_backup:
                 val = uid_backup.group(0)
                 extracted["aadhaar_number"] = f"{val[0:4]} {val[4:8]} {val[8:12]}"
 
-        # 2. Gender
-        if "FEMALE" in text_blob.upper() or "/ FEMALE" in text_blob.upper():
+        # 2. Gender (Multilingual support: Male/Female, पुरुष/महिला)
+        if "FEMALE" in text_blob.upper() or "/ FEMALE" in text_blob.upper() or "महिला" in text_blob:
             extracted["gender"] = "Female"
-        elif "MALE" in text_blob.upper() or "/ MALE" in text_blob.upper():
+        elif "MALE" in text_blob.upper() or "/ MALE" in text_blob.upper() or "पुरुष" in text_blob:
             extracted["gender"] = "Male"
             
         # 3. DOB
@@ -116,7 +146,18 @@ def parse_fields_from_full_text(lines: list, doc_type: str) -> dict:
 
         # 4. Name: Look for valid name candidate line
         name_candidate = ""
-        for line in lines:
+        # Find index of top headers to skip logo/header garbage (only if found in the first few lines)
+        header_idx = -1
+        for idx, line in enumerate(lines):
+            line_upper = line.upper()
+            if any(k in line_upper for k in ["GOVERNMENT", "INDIA", "UNIQUE", "AUTHORITY", "भारत", "सरकार"]):
+                header_idx = idx
+                break
+                
+        # If a top header is found early (in the first 4 lines), search starting after it
+        search_lines = lines[header_idx + 1:] if (header_idx != -1 and header_idx < 4) else lines
+        
+        for line in search_lines:
             line_upper = line.upper()
             if any(k in line_upper for k in ["GOVERNMENT", "INDIA", "DOB", "YEAR", "MALE", "FEMALE", "UNIQUE", "AUTHORITY", "TO"]):
                 continue
@@ -154,8 +195,17 @@ def parse_fields_from_full_text(lines: list, doc_type: str) -> dict:
     return extracted
 
 @router.post("/api/document/process", response_model=DocumentIntelligenceReport)
-async def process_document(file: UploadFile = File(...)):
+async def process_document(
+    file: UploadFile = File(...),
+    languages: Optional[List[str]] = Query(
+        default=None,
+        description="OCR language codes (e.g., en, hi, ta, bn). Defaults to English + Hindi. "
+                    "Use GET /api/ocr/languages for the full list."
+    )
+):
     start_time = time.time()
+    # Resolve the languages list (None or raw Query defaults fall back to engine defaults)
+    ocr_languages = languages if isinstance(languages, list) else None
     
     # 1. Read file bytes
     contents = await file.read()
@@ -174,9 +224,6 @@ async def process_document(file: UploadFile = File(...)):
     if image is None:
         raise HTTPException(status_code=400, detail="Invalid image file format")
         
-    # 3. Quality Assessment
-    quality_report = assess_image_quality(image)
-    
     # 4. Preprocessing: Warp Perspective if document borders are found
     corners = get_document_corners(image)
     processed_image = image
@@ -187,11 +234,18 @@ async def process_document(file: UploadFile = File(...)):
         except Exception as e:
             print(f"[Pipeline] Perspective warp failed: {str(e)}")
             
+    # Run Quality, Authenticity and Layout Detection in Parallel
+    quality_task = asyncio.to_thread(assess_image_quality, image)
+    authenticity_task = asyncio.to_thread(authenticity_engine.predict, image)
+    layout_task = asyncio.to_thread(detector.detect_layout, processed_image)
+    
+    quality_report, auth_report, layout_result = await asyncio.gather(quality_task, authenticity_task, layout_task)
+    yolo_doc_type, yolo_detections = layout_result
+    
     # 5. Extract Full Image Text for Smart Classification & Parsing Fallback
-    full_text_lines = ocr_engine.ocr_full_image(processed_image)
+    full_text_lines = ocr_engine.ocr_full_image(processed_image, languages=ocr_languages)
     
     # 6. Document Type Detection
-    yolo_doc_type, yolo_detections = detector.detect_layout(processed_image)
     doc_type = classify_document_type(full_text_lines, yolo_doc_type)
     
     # 7. Field Layout Detection and Text Extraction
@@ -236,7 +290,7 @@ async def process_document(file: UploadFile = File(...)):
                 crop = processed_image[ymin:ymax, xmin:xmax]
                 # Enhance ROI for better OCR
                 crop_enhanced = enhance_image(crop, for_ocr=True)
-                val, conf = ocr_engine.ocr_roi(crop_enhanced)
+                val, conf = ocr_engine.ocr_roi(crop_enhanced, languages=ocr_languages)
                 if val:
                     value = val
                     ocr_conf = conf
@@ -309,6 +363,13 @@ async def process_document(file: UploadFile = File(...)):
             blur=quality_report["blur"],
             contrast=quality_report["contrast"]
         ),
+        authenticity=AuthenticityInfo(
+            prediction=auth_report["prediction"],
+            confidence=auth_report["confidence"],
+            model=auth_report["model"],
+            version=auth_report["version"],
+            inference_time_ms=auth_report["inference_time_ms"]
+        ),
         fields=fields_report,
         face=face_details,
         models=ModelsInfo(
@@ -322,6 +383,18 @@ async def process_document(file: UploadFile = File(...)):
     )
     
     return report
+
+@router.get("/api/ocr/languages")
+def list_supported_languages():
+    """
+    Returns the list of supported OCR languages with their codes and display names.
+    """
+    from ocr.engine import OCREngine, DEFAULT_LANGUAGES
+    return {
+        "supported_languages": OCREngine.get_supported_languages(),
+        "default_languages": DEFAULT_LANGUAGES,
+        "usage": "Pass ?languages=en&languages=hi to /api/document/process"
+    }
 
 # --- Legacy Compatibility Endpoints ---
 
@@ -352,7 +425,7 @@ async def extract_aadhaar_legacy(file: UploadFile = File(...)):
                 "embedding": report.face.embedding
             }
             
-        return {"data": legacy_data, "quality": report.image_quality.model_dump()}
+        return {"data": legacy_data, "quality": report.image_quality.model_dump(), "authenticity": report.authenticity.model_dump()}
     except Exception as e:
         print(f"[LegacyRouter] Legacy Aadhaar route error: {str(e)}")
         return JSONResponse(status_code=500, content={"error": f"Aadhaar processing failed: {str(e)}"})
@@ -383,7 +456,7 @@ async def extract_pan_legacy(file: UploadFile = File(...)):
                 "embedding": report.face.embedding
             }
             
-        return {"data": legacy_data, "quality": report.image_quality.model_dump()}
+        return {"data": legacy_data, "quality": report.image_quality.model_dump(), "authenticity": report.authenticity.model_dump()}
     except Exception as e:
         print(f"[LegacyRouter] Legacy PAN route error: {str(e)}")
         return JSONResponse(status_code=500, content={"error": f"PAN processing failed: {str(e)}"})

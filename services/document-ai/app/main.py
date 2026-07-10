@@ -56,6 +56,13 @@ async def startup_event():
         # Pre-initialize Layout detector
         _ = document.detector
         print("[OK] Layout Detector initialized.")
+        
+        # Pre-initialize Authenticity Engine
+        _ = document.authenticity_engine
+        if document.authenticity_engine._initialized:
+            print("[OK] Authenticity Engine initialized.")
+        else:
+            print("[Warning] Authenticity Engine failed to initialize (model missing?).")
     except Exception as e:
         print(f"[Warning] Error pre-loading models: {str(e)}")
     print("==================================================")
@@ -78,11 +85,15 @@ def health_check():
 
 @app.get("/ready")
 def model_readiness():
+    easy_loaded = any(r is not None for r in document.ocr_engine._easy_readers.values()) if hasattr(document.ocr_engine, "_easy_readers") else False
+    paddle_loaded = any(r is not None for r in document.ocr_engine._paddle_readers.values()) if hasattr(document.ocr_engine, "_paddle_readers") else False
+    
     return {
         "ready": document.ocr_engine._initialized,
-        "ocr_engine": "EasyOCR" if document.ocr_engine.easy_ocr is not None else ("PaddleOCR" if document.ocr_engine.paddle_ocr is not None else "None"),
+        "ocr_engine": "EasyOCR" if easy_loaded else ("PaddleOCR" if paddle_loaded else "None"),
         "layout_detector": "YOLOv8n" if document.detector.is_real_model else "Heuristics",
-        "face_pipeline": "DeepFace" if document.face_pipeline is not None else "None"
+        "face_pipeline": "DeepFace" if document.face_pipeline is not None else "None",
+        "authenticity_engine": "MobileNetV3 (ONNX)" if document.authenticity_engine._initialized else "None"
     }
 
 if __name__ == "__main__":

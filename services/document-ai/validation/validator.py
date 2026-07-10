@@ -126,10 +126,11 @@ class FieldValidator:
             return "warning", 0.5
 
         if field_name == "name" or field_name == "father_name":
-            # Should not contain digits or many special characters
+            # Should not contain digits; allow Unicode letters for multilingual support
             if re.search(r'\d', normalized):
                 return "invalid", 0.0
-            if len(normalized) < 3:
+            # Must have at least 2 characters (relaxed for non-Latin scripts)
+            if len(normalized) < 2:
                 return "warning", 0.5
             return "valid", 1.0
 
