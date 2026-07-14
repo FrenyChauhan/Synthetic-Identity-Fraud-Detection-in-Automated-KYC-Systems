@@ -38,9 +38,9 @@ export const validateMovement = (landmarksSequence, target) => {
     const distMirrored = getDist(1 - target.x);
     const distance = Math.min(distNormal, distMirrored);
 
-    // Pass is set to true to bypass head movement sensitivity check in development/webcam environments
-    const passed = true;
-    const score = 1.0;
+    // Validate movement based on distance to target. A distance < 0.2 is a solid pass.
+    const passed = distance < 0.2;
+    const score = passed ? 1.0 : 0.0;
 
     return {
         score,

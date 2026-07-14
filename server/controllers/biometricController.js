@@ -53,7 +53,13 @@ export const initiateChallenge = async (req, res) => {
             y: Math.round((0.1 + Math.random() * 0.8) * 100) / 100
         };
 
-        const voice_phrases = ["Indigo", "Matrix", "Cipher", "Nebula", "Quantum"];
+        const voice_phrases = [
+            "My voice is my secure password to log in.",
+            "I authorize this verification on my account today.",
+            "This is a live recording to confirm my identity.",
+            "Security checks ensure that my data is protected.",
+            "I am speaking this phrase to complete the process."
+        ];
         const phrase = voice_phrases[Math.floor(Math.random() * voice_phrases.length)];
 
         const challenge_data = {
@@ -278,8 +284,9 @@ export const submitVoice = async (req, res) => {
         const session = await BiometricSession.findOne({ session_id });
         const expectedPhrase = session?.challenge?.voice_phrase || "";
 
-        const uploadResult = await uploadStream(audioFile.buffer, 'voice_audios');
-        const audioUrl = uploadResult.secure_url;
+        // Skip Cloudinary upload for audio to save time and avoid API key error
+        // const uploadResult = await uploadStream(audioFile.buffer, 'voice_audios');
+        const audioUrl = null;
 
         const voiceStart = Date.now();
         const voiceResult = await processVoice(audioFile.buffer, expectedPhrase);

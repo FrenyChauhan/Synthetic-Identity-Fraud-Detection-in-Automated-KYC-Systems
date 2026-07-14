@@ -103,7 +103,7 @@ const VoiceVerification = ({ sessionId, onComplete }) => {
             }
 
             setStatus('recording');
-            setCountdown(3);
+            setCountdown(6);
         } catch (err) {
             console.error('[Voice] Mic error:', err);
             setErrorMessage('Microphone access denied or unavailable.');

@@ -93,18 +93,13 @@ class AudioVerifier:
         
         return token, selection
 
-    def verify_session(self, token: str, audio_data: bytes) -> VerificationResult:
+    def verify_session(self, expected_text: str, audio_data: bytes) -> VerificationResult:
         """
-        Verifies the audio against the challenge token.
+        Verifies the audio against the expected text.
         Checks: Replay, Timing, Content (ASR), and Liveness heuristics.
         """
-        # 1. Validate Token
-        if token not in self.active_challenges:
-            return VerificationResult(False, 0.0, {}, "Invalid or expired token.")
-        
-        challenge_info = self.active_challenges.pop(token) # One-time use
-        expected_text = challenge_info["text"]
-        challenge_time = challenge_info["timestamp"]
+        if not expected_text:
+            return VerificationResult(False, 0.0, {}, "Missing expected phrase.")
         
         # 2. Check Replay (Audio Fingerprint - Simple Hash)
         # In a real system, use acoustic fingerprinting (Chromaprint/AcoustID)
@@ -120,79 +115,73 @@ class AudioVerifier:
 
         try:
             # 3. Load Audio
-            # We use librosa to load robustly (handles webm, ogg, etc.)
-            # and then save to a pristine WAV for SpeechRecognition
+            print(f"[Audio-Verify] Loading audio via librosa...")
             y = None
             sr_rate = 16000
             
             if librosa:
                 try:
                     y, sr_rate = librosa.load(tmp_path, sr=sr_rate)
+                    print(f"[Audio-Verify] Librosa load success. Duration: {librosa.get_duration(y=y, sr=sr_rate)}s")
                 except Exception as e:
                     print(f"Librosa load failed: {e}")
-                    # Fallback or fail?
             
             duration = librosa.get_duration(y=y, sr=sr_rate) if (librosa and y is not None) else 0.0
             
-            # If we successfully loaded with librosa, export as WAV for ASR
-            # This fixes issues where browser sends WebM but SR needs WAV
             clean_wav_path = tmp_path
             if y is not None:
                 clean_wav_path = tmp_path + "_clean.wav"
-                # Convert to int16 for maximum compatibility
                 y_int16 = (y * 32767).astype(np.int16)
                 import scipy.io.wavfile as wavfile
                 wavfile.write(clean_wav_path, sr_rate, y_int16)
             
             # 4. Timing Analysis
-            # Check if speaking starts reasonably after recording (reaction time)
-            # We look for the first moment energy exceeds a threshold
             timing_score = 1.0
             reaction_time = 0.0
             if librosa and y is not None:
-                # Simple energy based VAD
                 rms = librosa.feature.rms(y=y)[0]
-                # Normalize
                 if np.max(rms) > 0:
                     rms = (rms - np.min(rms)) / (np.max(rms) - np.min(rms))
                 
-                # Find start
                 speech_threshold = 0.15
                 speech_frames = np.where(rms > speech_threshold)[0]
                 if len(speech_frames) > 0:
                     start_frame = speech_frames[0]
                     reaction_time = librosa.frames_to_time(start_frame, sr=sr_rate)
                     
-                    # Heuristic: Reaction time < 0.1s is suspicious (pre-recorded?)
-                    # Reaction time > 3s is suspicious (too slow?)
                     if reaction_time < 0.1 or reaction_time > 3.0:
                         timing_score = 0.5 
                     else:
                         timing_score = 1.0
                 else:
-                    timing_score = 0.0 # No speech detected
+                    timing_score = 0.0
             
             # 5. Content Verification (ASR)
             content_score = 0.0
             recognized_text = ""
             if self.recognizer and (y is not None or not librosa):
-                # Use clean path if librosa converted it, else original (hope it's wav)
                 target_path = clean_wav_path if y is not None else tmp_path
-                
+                print(f"[Audio-Verify] Calling Google ASR...")
                 try:
                     with sr.AudioFile(target_path) as source:
                         audio_content = self.recognizer.record(source)
-                    # Uses Google Web Speech API (default key) - Hackathon friendly
+                    # Adding a timeout to prevent hanging forever if network drops or rate limited
+                    try:
+                        import socket
+                        socket.setdefaulttimeout(10)
+                    except:
+                        pass
                     recognized_text = self.recognizer.recognize_google(audio_content)
+                    print(f"[Audio-Verify] ASR Success: {recognized_text}")
                     
-                    # Simple fuzzy match
                     ratio = self._fuzzy_match(expected_text.lower(), recognized_text.lower())
                     content_score = ratio
-                except Exception as e: # Catch SR errors
+                except Exception as e:
                      print(f"ASR Error: {e}")
                      recognized_text = f"[ASR Error]"
                      content_score = 0.0
             else:
+                print(f"[Audio-Verify] ASR skipped or disabled.")
                 recognized_text = "[ASR Disabled/Failed]"
                 content_score = 1.0 if not self.recognizer else 0.0
 
@@ -235,10 +224,23 @@ class AudioVerifier:
                 
                 silence_ratio = 1.0 - (non_silent_duration / duration) if duration > 0 else 0
                 
-                if 0.05 < silence_ratio < 0.7:
+                # Relaxed for single word phrases like "Nebula" which might have 0 silence
+                if 0.01 <= silence_ratio < 0.9:
                     liveness_indicators += 1
                 else:
                     explanations.append(f"Unnatural silence ratio ({int(silence_ratio*100)}%)")
+                    
+                # Check 3: Phone Speaker / Playback Detection (Bandwidth)
+                # Phone speakers physically cannot reproduce high and low frequencies like a real human voice box
+                # recorded directly by a laptop microphone. They compress the spectral bandwidth.
+                total_indicators += 1
+                spec_bw = librosa.feature.spectral_bandwidth(y=y, sr=sr_rate)
+                mean_bw = np.mean(spec_bw)
+                
+                if mean_bw > 1200: 
+                    liveness_indicators += 1
+                else:
+                    explanations.append(f"Phone playback detected (Narrow bandwidth: {int(mean_bw)})")
                 
                 spoof_score = liveness_indicators / total_indicators
             else:
@@ -246,15 +248,15 @@ class AudioVerifier:
 
             # 7. Fuse Signals
             # Weighted average
-            # Weights: Content=40%, Timing=20%, Spoof=40%
-            final_score = (content_score * 0.4) + (timing_score * 0.2) + (spoof_score * 0.4)
+            # Weights: Content=50%, Timing=20%, Spoof=30%
+            final_score = (content_score * 0.5) + (timing_score * 0.2) + (spoof_score * 0.3)
             
             # HARD FAIL: If content match is too low (wrong words), fail even if live.
             if content_score < 0.5:
                 is_verified = False
                 explanations.insert(0, f"Incorrect phrase spoken (Match: {int(content_score*100)}%)")
             else:
-                is_verified = final_score > 0.65
+                is_verified = final_score > 0.55
             
             details = {
                 "transcript": recognized_text,

@@ -33,8 +33,10 @@ const FaceLiveness = ({ sessionId, onComplete }) => {
     }
   };
 
-  const initiateChallenge = async () => {
-    setErrorMessage(null);
+  const initiateChallenge = async (preserveError = false) => {
+    if (!preserveError) {
+      setErrorMessage(null);
+    }
     console.log(`[Challenge] Requesting challenge...`);
     try {
       const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000';
@@ -137,8 +139,8 @@ const FaceLiveness = ({ sessionId, onComplete }) => {
         setErrorMessage(result.reason || result.error || 'Verification failed.');
         // Don't auto-retry immediately, let user see error
         setStatus('ready');
-        // Optionally auto-fetch new challenge
-        initiateChallenge();
+        // Optionally auto-fetch new challenge, but preserve the error message
+        initiateChallenge(true);
       }
     } catch (err) {
       console.error('[BackendAPI] Network error during upload:', err);

@@ -11,7 +11,7 @@ const analyzeBehavior = async (req, res) => {
             return res.status(400).json({ message: 'Invalid payload: Provide events array or features object' });
         }
 
-        console.log(`[BotController] Received request. Events: ${events?.length || 0}, Features: ${!!features}`);
+        // console.log(`[BotController] Received request. Events: ${events?.length || 0}, Features: ${!!features}`);
 
         const pythonServiceUrl = process.env.BOT_DETECTION_URL || 'http://127.0.0.1:5001';
         const response = await axios.post(`${pythonServiceUrl}/predict`, {
@@ -20,11 +20,11 @@ const analyzeBehavior = async (req, res) => {
             metadata: metadata || {}
         });
 
-        console.log('[BotController] Python Response:', response.data.prediction);
+        // console.log('[BotController] Python Response:', response.data.prediction);
 
         res.json(response.data);
     } catch (error) {
-        console.error('Bot Detection Proxy Error:', error.message);
+        // console.error('Bot Detection Proxy Error:', error.message);
         if (error.response) {
             return res.status(error.response.status).json(error.response.data);
         }
