@@ -5,7 +5,7 @@ $RootPath = $PSScriptRoot
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "   DEEPKYC SYSTEM INITIALIZER (ALL SERVICES)   " -ForegroundColor Green -BackgroundColor Black
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "This script will launch the 6 core AI/Web services in separate windows." -ForegroundColor Gray
+Write-Host "This script will launch the 5 core AI/Web services in separate windows." -ForegroundColor Gray
 Write-Host "Make sure MongoDB is running and server/.env is configured." -ForegroundColor Yellow
 Write-Host ""
 
@@ -38,19 +38,13 @@ $Services = @(
         Color = "Cyan"
     },
     @{
-        Name = "4. Doc Preprocessing Microservice (Port 8001)"
-        Path = Join-Path $RootPath "services\doc_preprocessing"
-        Command = "python app.py"
-        Color = "Magenta"
-    },
-    @{
-        Name = "5. Bot Detection Service (Port 5001)"
+        Name = "4. Bot Detection Service (Port 5001)"
         Path = Join-Path $RootPath "services\bot-detection\backend"
         Command = "python app.py"
         Color = "Yellow"
     },
     @{
-        Name = "6. Biometric Liveness Service (Port 8080)"
+        Name = "5. Biometric Liveness Service (Port 8080)"
         Path = Join-Path $RootPath "services\biometric\python-microservice"
         Command = "python app.py"
         Color = "DarkCyan"

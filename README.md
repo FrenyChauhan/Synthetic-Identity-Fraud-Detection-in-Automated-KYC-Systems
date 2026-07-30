@@ -8,7 +8,7 @@ By combining **Behavioral Biometrics (XGBoost)**, **Computer Vision & Document A
 
 ## 🏗️ System Architecture
 
-The platform follows a **Modular Microservice Pipeline** architecture. A central **Node.js/Express API Gateway** orchestrates requests between the **React 19 Frontend** and **4 independent FastAPI/Python AI Microservices**, communicating asynchronously via a unified `KycSessionContext`.
+The platform follows a **Modular Microservice Pipeline** architecture. A central **Node.js/Express API Gateway** orchestrates requests between the **React 19 Frontend** and **3 specialized Python AI Microservices**, communicating asynchronously via a unified `KycSessionContext`.
 
 ```mermaid
 graph TD
@@ -22,16 +22,17 @@ graph TD
     
     subgraph "AI Microservices Layer"
         Gateway <-->|Port 8000| DocAI[Document AI Service]
-        Gateway <-->|Port 8001| Preproc[Doc Preprocessing Service]
         Gateway <-->|Port 5001| BotDet[XGBoost Bot Detection Service]
         Gateway <-->|Port 8080| Biometric[Biometric Liveness Service]
     end
 
-    subgraph "Document AI Internal Pipeline"
-        DocAI --> YOLO[YOLOv8n Layout Detector]
-        DocAI --> OCR[PaddleOCR Mobile Engine]
-        DocAI --> Auth[MobileNetV3 ONNX Authenticity Engine]
-        DocAI --> Face[InsightFace / ArcFace 512-D Embeddings]
+    subgraph "Document AI Internal Layer 1 Pipeline"
+        DocAI --> Intake[Intake & PDF/Image Quality Check]
+        Intake --> Preproc[OpenCV Preprocessing & Crop]
+        Preproc --> YOLO[YOLOv8n Layout Detector]
+        YOLO --> OCR[PaddleOCR Mobile Engine]
+        YOLO --> Auth[MobileNetV3 ONNX Authenticity Engine]
+        YOLO --> Face[InsightFace / ArcFace 512-D Embeddings]
     end
 ```
 
@@ -43,8 +44,7 @@ graph TD
 | :--- | :--- | :--- | :--- |
 | **API Gateway** | `5000` | Node.js, Express, Mongoose | Session lifecycle management, request orchestration, MongoDB & Cloudinary integration. |
 | **React Frontend** | `5173` | React 19, Vite, Tailwind CSS v4, Zustand | Responsive glassmorphic UI, real-time behavioral telemetry capture, webcam video capture. |
-| **Document AI** | `8000` | FastAPI, PyTorch, ONNXRuntime, YOLOv8n, PaddleOCR, ArcFace | Semantic field layout detection, structured OCR text extraction, document forgery classification, face crop & 512-D embedding extraction. |
-| **Doc Preprocessing** | `8001` | FastAPI, OpenCV, PyMuPDF | Image quality validation, perspective warping, contrast enhancement, shadow removal, PDF-to-image conversion. |
+| **Document AI** | `8000` | FastAPI, PyTorch, ONNXRuntime, YOLOv8n, PaddleOCR, ArcFace, OpenCV | Layer 1 Intake, PDF rendering, OpenCV quality check & preprocessing, semantic field layout detection, structured OCR, document forgery classification, face crop & 512-D embedding extraction. |
 | **Bot Detection** | `5001` | Python, XGBoost, Scikit-learn | Real-time analysis of mouse trajectory, speed, acceleration, curve jitter, and typing cadence. |
 | **Biometric Liveness** | `8080` | Python, OpenCV, MediaPipe, DeepFace | Head pose tracking, face landmark tracking, CNN anti-spoofing (screen/mask detection), voice ASR challenge matching. |
 
@@ -52,10 +52,10 @@ graph TD
 
 ## 🔄 End-to-End Verification Pipeline
 
-The platform transforms raw telemetry and user documents into a **Consensus Trust Verdict** through a 5-stage verification workflow:
+The platform transforms raw telemetry and user documents into a **Consensus Trust Verdict** through a 4-stage verification workflow:
 
 ```
-[Intake & Telemetry] ➔ [Doc Preprocessing] ➔ [Document AI & Authenticity] ➔ [Biometric Liveness] ➔ [Consensus Engine]
+[Intake & Telemetry] ➔ [Document AI (Layer 1 Intake + Preprocessing + Forgery + OCR)] ➔ [Biometric Liveness] ➔ [Consensus Engine]
 ```
 
 ### Stage 1: Behavioral Biometrics & Bot Detection
@@ -63,24 +63,21 @@ The platform transforms raw telemetry and user documents into a **Consensus Trus
 - **Model**: **XGBoost Classifier**.
 - **Detection Target**: Automated scripts, headless browser automation (Puppeteer/Selenium), and bot replay attacks.
 
-### Stage 2: Document Preprocessing & Image Enhancement
-- **Input**: Raw uploaded image or PDF scan of Aadhaar / PAN cards.
-- **Processing**: OpenCV detects document boundaries, performs perspective transformation, shadow suppression, and CLAHE contrast enhancement for clean downstream processing.
-
-### Stage 3: Intelligent Document AI & Authenticity Verification
+### Stage 2: Intelligent Document AI & Authenticity Verification (Layer 1 Integration)
+- **Document Preprocessing**: OpenCV quality assessment (blur, contrast, brightness), perspective warping, shadow suppression, and PDF-to-image conversion.
 - **Layout Detection**: **YOLOv8n** identifies semantic ROIs (`photo`, `name`, `dob`, `gender`, `aadhaar_number`, `address`, `qr_code` for Aadhaar; `name`, `father_name`, `dob`, `pan_number`, `signature`, `photo` for PAN).
 - **OCR Engine**: **PaddleOCR Mobile** extracts structured text independently per ROI.
 - **Face Extraction**: **InsightFace / ArcFace** crops document photos and extracts 512-dimensional facial embeddings.
 - **Authenticity Engine**: **MobileNetV3 Small (ONNX Runtime)** evaluates visual artifacting, pixel tampering, font inconsistency, and print-scan synthetic anomalies in parallel with OCR.
 
-### Stage 4: Biometric Liveness & Challenge-Response
+### Stage 3: Biometric Liveness & Challenge-Response
 - **Interactive Challenge**: Generates a randomized movement (e.g., look left/right, tilt head) and spoken passphrase challenge.
 - **Facial Pose Tracking**: OpenCV and MediaPipe validate 3D head rotation and landmark trajectories.
 - **Anti-Spoofing CNN**: Checks for secondary reflections, screen bezel artifacts, printed photo masks, or deepfake injection.
 - **Voice Matching**: ASR validates that the spoken audio matches the dynamic challenge text.
 
-### Stage 5: Final Consensus Trust Engine
-Aggregates weighted scores from all 4 sub-systems into a unified **Fraud Probability & Trust Verdict**:
+### Stage 4: Final Consensus Trust Engine
+Aggregates weighted scores from all sub-systems into a unified **Fraud Probability & Trust Verdict**:
 - `TRUSTED`: High confidence across document authenticity, OCR regex match, liveness, and human behavioral telemetry.
 - `SUSPICIOUS`: Flagged for manual audit due to low authenticity confidence, field mismatch, or suspicious bot metrics.
 
@@ -140,7 +137,7 @@ d:/e-kyc/Synthetic-Identity-Fraud-Detection-in-Automated-KYC-Systems/
 │   ├── models/                              # MongoDB Mongoose schemas
 │   └── routes/                              # REST API endpoints
 ├── services/                                # Python AI Microservices
-│   ├── document-ai/                         # Document AI & Authenticity Microservice
+│   ├── document-ai/                         # Document AI & Authenticity Microservice (Layer 1 + Intelligence)
 │   │   ├── app/                             # FastAPI application & endpoints
 │   │   ├── authenticity/                    # PyTorch / ONNX Authenticity Engine
 │   │   │   ├── config.py                    # Hyperparameters & paths
@@ -151,15 +148,15 @@ d:/e-kyc/Synthetic-Identity-Fraud-Detection-in-Automated-KYC-Systems/
 │   │   │   ├── evaluate.py                  # Test evaluation & metrics script
 │   │   │   ├── export_onnx.py               # ONNX exporter
 │   │   │   └── weights/                     # ONNX & PyTorch weight artifacts
+│   │   ├── preprocessing/                   # Layer 1 OpenCV image quality & perspective crop
 │   │   ├── detector/                        # YOLOv8 layout detector
 │   │   ├── ocr/                             # PaddleOCR integration
 │   │   └── face/                            # InsightFace / ArcFace embedding extraction
-│   ├── doc_preprocessing/                   # OpenCV Document Preprocessing Service (Port 8001)
 │   ├── bot-detection/                       # XGBoost Behavioral Bot Detection Service (Port 5001)
 │   └── biometric/                           # Liveness & Face Matching Service (Port 8080)
 ├── orchestration/                           # Pipeline runner & multi-service orchestrator
 ├── shared/                                  # Shared Session Context definitions (`session_context.py`)
-├── start-all.ps1                            # One-click PowerShell launcher for all 6 services
+├── start-all.ps1                            # One-click PowerShell launcher for all 5 services
 ├── start-all.bat                            # One-click Batch launcher
 ├── ARCHITECTURE.md                          # Detailed architecture documentation
 └── doc_ai_service.md                        # Document AI service specification
@@ -184,13 +181,12 @@ CLOUDINARY_CLOUD_NAME=your_cloud_name
 CLOUDINARY_API_KEY=your_api_key
 CLOUDINARY_API_SECRET=your_api_secret
 DOCUMENT_AI_URL=http://localhost:8000
-DOC_PREPROCESSING_URL=http://localhost:8001
 BOT_DETECTION_URL=http://localhost:5001
 BIOMETRIC_SERVICE_URL=http://localhost:8080
 ```
 
 ### 3. Quick Start: One-Click Launch (All Services)
-You can launch all 6 core services (Express Gateway, React Frontend, and 4 AI Microservices) simultaneously in separate terminal windows:
+You can launch all 5 core services (Express Gateway, React Frontend, and 3 AI Microservices) simultaneously in separate terminal windows:
 
 **On Windows (PowerShell):**
 ```powershell
@@ -229,19 +225,13 @@ pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-#### D. Document Preprocessing Microservice (Port 8001)
-```bash
-cd services/doc_preprocessing
-python app.py
-```
-
-#### E. Bot Detection Microservice (Port 5001)
+#### D. Bot Detection Microservice (Port 5001)
 ```bash
 cd services/bot-detection/backend
 python app.py
 ```
 
-#### F. Biometric Liveness Service (Port 8080)
+#### E. Biometric Liveness Service (Port 8080)
 ```bash
 cd services/biometric/python-microservice
 python app.py
@@ -254,8 +244,7 @@ python app.py
 | Endpoint | Method | Microservice | Description |
 | :--- | :--- | :--- | :--- |
 | `/api/kyc/verify` | `POST` | Gateway (5000) | Submits document & behavioral telemetry for complete KYC verification. |
-| `/api/document/process` | `POST` | Doc AI (8000) | Processes ID image, executes YOLO layout, OCR text extraction, and ONNX authenticity check. |
-| `/api/preprocess` | `POST` | Preproc (8001) | Applies OpenCV perspective crop, contrast enhancement, and noise reduction. |
+| `/api/document/process` | `POST` | Doc AI (8000) | Layer 1 process: executes quality check, OpenCV crop, YOLO layout, OCR text extraction, ONNX authenticity check, and ArcFace embeddings. |
 | `/api/bot/predict` | `POST` | Bot Detection (5001) | Evaluates mouse trajectory and typing cadence telemetry via XGBoost. |
 | `/api/biometric/verify` | `POST` | Biometric (8080) | Evaluates webcam video challenge, facial landmarks, anti-spoofing, and voice ASR. |
 
