@@ -8,8 +8,7 @@ Write-Host ""
 $Ports = @(
     @{ Port = 5000; Name = "Express Backend" },
     @{ Port = 5173; Name = "React Frontend (Vite)" },
-    @{ Port = 8000; Name = "OCR Microservice" },
-    @{ Port = 8001; Name = "Doc Preprocessing" },
+    @{ Port = 8000; Name = "Document AI Microservice" },
     @{ Port = 5001; Name = "Bot Detection Service" },
     @{ Port = 8080; Name = "Biometric Liveness Service" }
 )

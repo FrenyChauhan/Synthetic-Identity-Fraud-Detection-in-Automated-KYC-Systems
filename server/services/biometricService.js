@@ -2,8 +2,8 @@ import axios from 'axios';
 import FormData from 'form-data';
 import fs from 'fs';
 
-// Default to port 8080 as seen in the python-microservice app.py
-const PYTHON_SERVICE_URL = process.env.BIOMETRIC_PYTHON_URL || 'http://localhost:8000';
+// Default to port 8080 as configured for the biometric service
+const PYTHON_SERVICE_URL = process.env.BIOMETRIC_PYTHON_URL || 'http://localhost:8080';
 
 export const analyzeVideo = async (videoBuffer) => {
     try {

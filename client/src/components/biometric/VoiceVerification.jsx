@@ -43,6 +43,7 @@ const VoiceVerification = ({ sessionId, onComplete }) => {
             const resp = await fetch(`${API_BASE}/api/biometric/challenge/initiate`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
                 body: JSON.stringify({ session_id: sessionId || 'temp-voice-session' })
             });
             const data = await resp.json();
@@ -196,6 +197,7 @@ const VoiceVerification = ({ sessionId, onComplete }) => {
             const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000';
             const resp = await fetch(`${API_BASE}/api/biometric/voice/submit`, {
                 method: 'POST',
+                credentials: 'include',
                 body: formData
             });
             const data = await resp.json();

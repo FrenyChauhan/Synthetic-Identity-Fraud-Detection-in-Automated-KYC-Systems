@@ -149,17 +149,17 @@ d:/e-kyc/Synthetic-Identity-Fraud-Detection-in-Automated-KYC-Systems/
 │   │   │   ├── export_onnx.py               # ONNX exporter
 │   │   │   └── weights/                     # ONNX & PyTorch weight artifacts
 │   │   ├── preprocessing/                   # Layer 1 OpenCV image quality & perspective crop
-│   │   ├── detector/                        # YOLOv8 layout detector
+│   │   ├── detector/                        # Layout detector & heuristic parser
 │   │   ├── ocr/                             # PaddleOCR integration
 │   │   └── face/                            # InsightFace / ArcFace embedding extraction
 │   ├── bot-detection/                       # XGBoost Behavioral Bot Detection Service (Port 5001)
-│   └── biometric/                           # Liveness & Face Matching Service (Port 8080)
-├── orchestration/                           # Pipeline runner & multi-service orchestrator
-├── shared/                                  # Shared Session Context definitions (`session_context.py`)
+│   └── biometric-cv/                        # Liveness & Face Landmark Service (Port 8080)
+├── dataset/                                 # Training & evaluation datasets (Real + Synthetic)
+├── docs/                                    # Technical documentation & readiness audits
+│   ├── DEEPKYC_TECHNICAL_DOCUMENTATION.md   # Deep architectural breakdown & API guide
+│   └── PRODUCTION_READINESS_AUDIT.md        # Comprehensive security & reliability audit
 ├── start-all.ps1                            # One-click PowerShell launcher for all 5 services
-├── start-all.bat                            # One-click Batch launcher
-├── ARCHITECTURE.md                          # Detailed architecture documentation
-└── doc_ai_service.md                        # Document AI service specification
+└── stop-all.ps1                             # Port terminator for all 5 services
 ```
 
 ---
@@ -185,17 +185,18 @@ BOT_DETECTION_URL=http://localhost:5001
 BIOMETRIC_SERVICE_URL=http://localhost:8080
 ```
 
-### 3. Quick Start: One-Click Launch (All Services)
+### 3. Quick Start: One-Click Launch & Stop (All Services)
 You can launch all 5 core services (Express Gateway, React Frontend, and 3 AI Microservices) simultaneously in separate terminal windows:
 
-**On Windows (PowerShell):**
+**Start All Services:**
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\start-all.ps1
 ```
 
-**On Windows (Command Prompt):**
-```cmd
-start-all.bat
+**Stop All Services:**
+To cleanly terminate all running microservices and release the occupied ports (`5000`, `5173`, `8000`, `5001`, `8080`):
+```powershell
+powershell -ExecutionPolicy Bypass -File .\stop-all.ps1
 ```
 
 ---
@@ -233,7 +234,7 @@ python app.py
 
 #### E. Biometric Liveness Service (Port 8080)
 ```bash
-cd services/biometric/python-microservice
+cd services/biometric-cv
 python app.py
 ```
 

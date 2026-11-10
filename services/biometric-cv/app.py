@@ -12,15 +12,27 @@ import requests
 app = FastAPI()
 
 # MediaPipe Setup (Tasks API)
+MODEL_TASK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'face_landmarker.task')
+MODEL_TASK_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+
+if not os.path.exists(MODEL_TASK_PATH):
+    try:
+        import urllib.request
+        print(f"[Python-CV] face_landmarker.task not found. Downloading from official MediaPipe repository...")
+        urllib.request.urlretrieve(MODEL_TASK_URL, MODEL_TASK_PATH)
+        print(f"[Python-CV] Downloaded face_landmarker.task successfully.")
+    except Exception as dl_err:
+        print(f"[Python-CV] Note: Could not auto-download face_landmarker.task: {dl_err}")
+
 try:
     BaseOptions = mp.tasks.BaseOptions
     FaceLandmarker = mp.tasks.vision.FaceLandmarker
     FaceLandmarkerOptions = mp.tasks.vision.FaceLandmarkerOptions
     VisionRunningMode = mp.tasks.vision.RunningMode
 
-    # Must have face_landmarker.task in the same directory
+    # Load face_landmarker.task using absolute path
     options = FaceLandmarkerOptions(
-        base_options=BaseOptions(model_asset_path='face_landmarker.task'),
+        base_options=BaseOptions(model_asset_path=MODEL_TASK_PATH),
         running_mode=VisionRunningMode.IMAGE,
         num_faces=1
     )
@@ -109,28 +121,6 @@ from fastapi.staticfiles import StaticFiles
 
 # Initialize Audio Verifier
 audio_verifier = AudioVerifier()
-
-# Mount static for frontend demo
-# Point to: services/biometric/frontend/audio_verification (relative to biometric_cv/app.py)
-# structure:
-# d:/Echelon-1/.../biometric_cv/app.py
-# d:/Echelon-1/.../services/biometric/frontend/audio_verification/index.html
-# Relative path from app.py is ../services/biometric/frontend/audio_verification (if they share parent root, which they don't exactly)
-# app.py is in .../KYC-Systems/biometric_cv
-# services is in .../KYC-Systems/services
-# So we go up one level from biometric_cv to KYC-Systems, then down to services/...
-
-base_dir = os.path.dirname(os.path.abspath(__file__)) # .../biometric_cv
-project_root = os.path.dirname(base_dir) # .../KYC-Systems
-static_dir = os.path.join(project_root, "services", "biometric", "frontend", "audio_verification")
-
-print(f"[Python-CV] Static Directory Resolved to: {static_dir}")
-
-if os.path.exists(static_dir):
-    app.mount("/static", StaticFiles(directory=static_dir, html=True), name="static")
-    print("[Python-CV] Static mount successful.")
-else:
-    print(f"[Python-CV] ERROR: Static directory not found at {static_dir}")
 
 @app.get("/audio/challenge")
 def get_audio_challenge():
@@ -222,7 +212,7 @@ async def analyze_video(file: UploadFile = File(...)):
 
 if __name__ == "__main__":
     import uvicorn
-    print("[Python-CV] Starting Biometrics CV + Audio Service on Port 8000...")
-    # Open browser for user convenience (hackathon friendly)
-    print("Frontend available at: http://localhost:8000/static/index.html")
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    port = int(os.getenv("PORT", 8080))
+    print(f"[Python-CV] Starting Biometrics CV + Audio Service on Port {port}...")
+    uvicorn.run(app, host="0.0.0.0", port=port)
+

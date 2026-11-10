@@ -2,6 +2,7 @@ import express from 'express';
 import { upload } from '../config/cloudinary.js'; 
 import multer from 'multer';
 import { initiateChallenge, submitFace, submitVoice } from '../controllers/biometricController.js';
+import { protect } from '../middleware/authMiddleware.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -15,7 +16,8 @@ const router = express.Router();
 const memoryStorage = multer.memoryStorage();
 const uploadMemory = multer({ storage: memoryStorage });
 
-// router.use(protect); 
+router.use(protect);
+ 
 
 const faceUpload = (req, res, next) => {
   debugLog(`[Routes] Received face submit request. Content-Type: ${req.headers['content-type']}`);

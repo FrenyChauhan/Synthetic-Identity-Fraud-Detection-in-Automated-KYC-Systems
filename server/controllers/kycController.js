@@ -49,6 +49,21 @@ const updatePersonalInfo = async (req, res) => {
   }
 };
 
+// PII Sanitization helpers for server logs
+const maskString = (str, visibleStart = 2, visibleEnd = 2) => {
+  if (!str || typeof str !== 'string') return '***';
+  if (str.length <= visibleStart + visibleEnd) return '***';
+  return `${str.slice(0, visibleStart)}***${str.slice(-visibleEnd)}`;
+};
+
+const maskAadhaar = (num) => {
+  if (!num) return '****-****-****';
+  const clean = String(num).replace(/\s+/g, '');
+  if (clean.length >= 4) {
+    return `XXXX-XXXX-${clean.slice(-4)}`;
+  }
+  return 'XXXX-XXXX-XXXX';
+};
 
 // Cosine similarity helper for face embedding comparison
 const cosineSimilarity = (vecA, vecB) => {
@@ -126,13 +141,13 @@ const uploadDocuments = async (req, res) => {
                 data.data.DOB = `${day}-${month}-${year}`;
             }
         }
-        console.log(`[KYC] Aadhaar OCR Complete:`, JSON.stringify(data.data));
+        console.log(`[KYC] Aadhaar OCR Complete: fields found [${Object.keys(data?.data || {}).join(', ')}]`);
         res.write(JSON.stringify({ type: 'ocr_aadhaar', data: data.data }) + '\n');
         return data;
     });
     
     const panOcrPromise = extractPan(panLocalPath).then(data => {
-        console.log(`[KYC] PAN OCR Complete:`, JSON.stringify(data.data));
+        console.log(`[KYC] PAN OCR Complete: fields found [${Object.keys(data?.data || {}).join(', ')}]`);
         res.write(JSON.stringify({ type: 'ocr_pan', data: data.data }) + '\n');
         return data;
     });
@@ -222,10 +237,10 @@ const uploadDocuments = async (req, res) => {
     const panGender = getValue(panData, ['Gender', 'gender', 'PAN_Gender']);
 
     console.log("--- Cross Check Debug ---");
-    console.log(`Aadhaar Name: '${aadharName}' -> '${normalizeText(aadharName)}'`);
-    console.log(`PAN Name:     '${panName}' -> '${normalizeText(panName)}'`);
-    console.log(`Aadhaar DOB:  '${aadharDob}' -> '${normalizeText(aadharDob)}'`);
-    console.log(`PAN DOB:      '${panDob}' -> '${normalizeText(panDob)}'`);
+    console.log(`Aadhaar Name: '${maskString(aadharName)}'`);
+    console.log(`PAN Name:     '${maskString(panName)}'`);
+    console.log(`Aadhaar DOB:  '${maskString(aadharDob)}'`);
+    console.log(`PAN DOB:      '${maskString(panDob)}'`);
     
     const crossMatch = {
         nameMatch: normalizeText(aadharName) === normalizeText(panName),
@@ -239,8 +254,8 @@ const uploadDocuments = async (req, res) => {
     };
     
     console.log("[KYC] Cross Match Results:");
-    console.log(` - Name Match (Aadhaar/PAN): ${crossMatch.nameMatch} ('${aadharName}' vs '${panName}')`);
-    console.log(` - Profile Name Match: ${profileMatch.nameMatch} ('${user.name}' vs IDs)`);
+    console.log(` - Name Match (Aadhaar/PAN): ${crossMatch.nameMatch}`);
+    console.log(` - Profile Name Match: ${profileMatch.nameMatch}`);
     console.log(` - DOB Match: ${crossMatch.dobMatch}`);
     
     // Notify Frontend of Cross Match
@@ -311,7 +326,7 @@ const uploadDocuments = async (req, res) => {
     console.log("\n" + "="*50);
     console.log("       🏁 FINAL KYC CONSENSUS ANALYSIS 🏁       ");
     console.log("="*50);
-    console.log(`👤 User: ${user.name} (${user.email})`);
+    console.log(`👤 User ID: ${user._id}`);
     console.log(`🤖 Bot Detection: ${consensus.integrity.botDetection.toUpperCase()}`);
     console.log("--------------------------------------------------");
     console.log(`📄 Aadhaar Forgery: ${consensus.integrity.aadhaarForgery.toUpperCase()}`);
@@ -432,15 +447,17 @@ const verifyBiometric = async (req, res) => {
 
 const getKycAnalysis = async (req, res) => {
     try {
+        if (!req.user || !req.user._id) {
+            return res.status(401).json({ message: 'Not authorized, token required' });
+        }
         const user = await User.findById(req.user._id);
-        console.log(`USER for analysis : ${user}`)
         if (!user) return res.status(404).json({ message: 'User not found' });
 
         // User specifically asked to use Kyc model data
         const kyc = await Kyc.findOne({ user: user._id }).lean();
         if (!kyc) return res.status(404).json({ message: 'KYC data not found for this user' });
 
-        console.log(`USER KYC for analysis : ${kyc}`)
+        console.log(`[KYC] Analysis requested for user ID: ${user._id}`);
 
         // Map Kyc model data to the structure the frontend expects
         const analysis = {
@@ -472,8 +489,6 @@ const getKycAnalysis = async (req, res) => {
                 ) ? 'TRUSTED' : 'SUSPICIOUS'
             }
         };
-
-        console.log(`USER KYC for analysis : ${analysis}`)
 
         res.json(analysis);
     } catch (error) {

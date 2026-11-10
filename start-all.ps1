@@ -34,7 +34,7 @@ $Services = @(
     @{
         Name = "3. Document AI Microservice (Port 8000)"
         Path = Join-Path $RootPath "services\document-ai"
-        Command = ".venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --workers 1"
+        Command = "if exist .venv\Scripts\python.exe (.venv\Scripts\python -m uvicorn app.main:app --host 0.0.0.0 --port 8000) else (python -m uvicorn app.main:app --host 0.0.0.0 --port 8000)"
         Color = "Cyan"
     },
     @{
@@ -45,7 +45,7 @@ $Services = @(
     },
     @{
         Name = "5. Biometric Liveness Service (Port 8080)"
-        Path = Join-Path $RootPath "services\biometric\python-microservice"
+        Path = Join-Path $RootPath "services\biometric-cv"
         Command = "python app.py"
         Color = "DarkCyan"
     }

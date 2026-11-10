@@ -10,6 +10,6 @@ console.log("[KYC Routes] Initializing endpoints... /api/kyc/analysis is active.
 router.post('/info', protect, updatePersonalInfo);
 router.post('/upload', protect, upload.fields([{ name: 'aadhaar', maxCount: 1 }, { name: 'pan', maxCount: 1 }]), uploadDocuments);
 router.post('/biometric', protect, upload.single('selfie'), verifyBiometric);
-router.get('/analysis', getKycAnalysis);
+router.get('/analysis', protect, getKycAnalysis);
 
 export default router;

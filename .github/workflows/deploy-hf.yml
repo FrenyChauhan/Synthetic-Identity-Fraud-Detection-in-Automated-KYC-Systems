@@ -38,7 +38,7 @@ jobs:
         run: |
           rsync -av --delete \
             --exclude='.git' \
-            services/biometric/python-microservice/ \
+            services/biometric-cv/ \
             hf-space/
 
       - name: Push to Hugging Face
