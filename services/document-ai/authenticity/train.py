@@ -4,6 +4,8 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 import json
 import os
+import numpy as np
+from sklearn.utils.class_weight import compute_class_weight
 
 from . import config
 from .dataset import AuthenticityDataset
@@ -70,14 +72,22 @@ def main():
     train_dataset = AuthenticityDataset(split='train', transforms=get_train_transforms())
     valid_dataset = AuthenticityDataset(split='valid', transforms=get_valid_transforms())
     
-    train_loader = DataLoader(train_dataset, batch_size=config.BATCH_SIZE, shuffle=True, num_workers=4, pin_memory=True if torch.cuda.is_available() else False)
-    valid_loader = DataLoader(valid_dataset, batch_size=config.BATCH_SIZE, shuffle=False, num_workers=4, pin_memory=True if torch.cuda.is_available() else False)
+    num_workers = 0 if os.name == 'nt' else 4
+    train_loader = DataLoader(train_dataset, batch_size=config.BATCH_SIZE, shuffle=True, num_workers=num_workers, pin_memory=torch.cuda.is_available())
+    valid_loader = DataLoader(valid_dataset, batch_size=config.BATCH_SIZE, shuffle=False, num_workers=num_workers, pin_memory=torch.cuda.is_available())
     
     print(f"Train samples: {len(train_dataset)}, Valid samples: {len(valid_dataset)}")
     
     model = get_authenticity_model(pretrained=True).to(device)
     
-    criterion = nn.CrossEntropyLoss()
+    class_weights = compute_class_weight(
+        class_weight='balanced',
+        classes=np.array([0, 1]),
+        y=np.array(train_dataset.labels)
+    )
+    weight_tensor = torch.tensor(class_weights, dtype=torch.float32, device=device)
+    print(f"Using balanced class weights: {class_weights.round(4).tolist()}")
+    criterion = nn.CrossEntropyLoss(weight=weight_tensor, label_smoothing=0.05)
     
     history = {
         'train_loss': [], 'val_loss': [],
@@ -139,7 +149,9 @@ def main():
                                          lr=config.LEARNING_RATE * 0.1, weight_decay=config.WEIGHT_DECAY)
     scheduler_phase2 = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer_phase2, T_max=config.PHASE2_EPOCHS)
     
-    early_stopping = EarlyStopping(patience=config.PATIENCE, verbose=True, path=config.BEST_MODEL_PATH)
+    # Continue early stopping from Phase 1 best validation loss
+    early_stopping.counter = 0
+    early_stopping.early_stop = False
     
     for epoch in range(config.PHASE2_EPOCHS):
         print(f"Epoch {epoch+1}/{config.PHASE2_EPOCHS}")

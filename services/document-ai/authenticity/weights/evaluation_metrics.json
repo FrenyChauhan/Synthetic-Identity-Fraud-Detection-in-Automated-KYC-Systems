@@ -1,0 +1,26 @@
+{
+  "test_samples": 388,
+  "real_samples": 278,
+  "synthetic_samples": 110,
+  "accuracy": 0.9794,
+  "precision": 0.9322,
+  "recall": 1.0,
+  "f1_score": 0.9649,
+  "roc_auc": 1.0,
+  "confusion_matrix": {
+    "labels": [
+      "REAL",
+      "SYNTHETIC"
+    ],
+    "matrix": [
+      [
+        270,
+        8
+      ],
+      [
+        0,
+        110
+      ]
+    ]
+  }
+}
