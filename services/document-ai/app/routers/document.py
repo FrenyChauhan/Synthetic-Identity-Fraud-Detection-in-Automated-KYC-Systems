@@ -261,8 +261,12 @@ async def process_document(
     elif doc_type == "pan":
         field_keys = ["photo", "name", "father_name", "dob", "pan_number", "signature"]
         
-    # Map detections if real YOLO was used
-    mapped_detections = {det["class"]: det for det in yolo_detections}
+    # Map detections if real YOLO was used (keep highest-confidence box per class)
+    mapped_detections = {}
+    for det in yolo_detections:
+        cls_name = det["class"]
+        if cls_name not in mapped_detections or det["confidence"] > mapped_detections[cls_name]["confidence"]:
+            mapped_detections[cls_name] = det
     photo_bbox = None
     if "photo" in mapped_detections:
         photo_bbox = mapped_detections["photo"]["bbox"]
@@ -270,6 +274,8 @@ async def process_document(
         photo_bbox = mapped_detections["person"]["bbox"]
         
     # Process each field
+    h_img, w_img = processed_image.shape[:2]
+    pad = 4
     for field in field_keys:
         if field == "photo":
             continue # Managed in face pipeline
@@ -286,8 +292,12 @@ async def process_document(
             bbox = mapped_detections[field]["bbox"]
             det_conf = mapped_detections[field]["confidence"]
             xmin, ymin, xmax, ymax = bbox
-            if xmax > xmin and ymax > ymin:
-                crop = processed_image[ymin:ymax, xmin:xmax]
+            xmin_p = max(0, xmin - pad)
+            ymin_p = max(0, ymin - pad)
+            xmax_p = min(w_img, xmax + pad)
+            ymax_p = min(h_img, ymax + pad)
+            if xmax_p > xmin_p and ymax_p > ymin_p:
+                crop = processed_image[ymin_p:ymax_p, xmin_p:xmax_p]
                 # Enhance ROI for better OCR
                 crop_enhanced = enhance_image(crop, for_ocr=True)
                 val, conf = ocr_engine.ocr_roi(crop_enhanced, languages=ocr_languages)
